@@ -14,17 +14,26 @@ const (
 )
 
 type Spec struct {
-	Name       string
-	Runtime    string
-	Command    []string
-	WorkingDir string
-	Env        map[string]string
-	RootFS     string
+	Name           string
+	Runtime        string
+	Command        []string
+	WorkingDir     string
+	Env            map[string]string
+	RootFS         string
+	ReadOnlyRootFS bool
+	Mounts         []Mount
+}
+
+type Mount struct {
+	Source   string
+	Target   string
+	ReadOnly bool
 }
 
 type Workload struct {
 	ID            string
 	Name          string
+	Runtime       string
 	State         State
 	CreatedAt     time.Time
 	StartedAt     *time.Time

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,8 +21,8 @@ type Runtime struct {
 
 var _ engine.ContainerRuntime = (*Runtime)(nil)
 
-func (r *Runtime) WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string) error {
-	return WriteBundle(bundleDir, rootfsDir, workingDir, command, env)
+func (r *Runtime) WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []engine.Mount) error {
+	return WriteBundle(bundleDir, rootfsDir, workingDir, command, env, readOnlyRootFS, mounts)
 }
 
 func NewRuntime(binaryPath, stateRoot string) (*Runtime, error) {
@@ -68,6 +69,23 @@ func (r *Runtime) Start(ctx context.Context, id string) error {
 		return err
 	}
 	return r.run(ctx, "--root", r.root, "start", id)
+}
+
+func (r *Runtime) Run(ctx context.Context, id, bundleDir string, stdout, stderr io.Writer) (*exec.Cmd, error) {
+	if err := validateID(id); err != nil {
+		return nil, err
+	}
+	absoluteBundle, err := filepath.Abs(bundleDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve bundle directory: %w", err)
+	}
+	command := exec.CommandContext(ctx, r.binary, "--root", r.root, "run", "--keep", "--bundle", absoluteBundle, id)
+	command.Stdout = stdout
+	command.Stderr = stderr
+	if err := command.Start(); err != nil {
+		return nil, fmt.Errorf("start runc run: %w", err)
+	}
+	return command, nil
 }
 
 func (r *Runtime) State(ctx context.Context, id string) (engine.RuntimeState, error) {

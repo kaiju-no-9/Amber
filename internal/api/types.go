@@ -1,22 +1,38 @@
 package api
 
+import "time"
+
 type HealthResponse struct {
 	Status string `json:"status"`
 }
 
 type CreateWorkloadRequest struct {
-	Name       string            `json:"name"`
-	Runtime    string            `json:"runtime"`
-	Command    []string          `json:"command"`
-	WorkingDir string            `json:"workingDir"`
-	Env        map[string]string `json:"env"`
-	RootFS     string            `json:"rootfs,omitempty"`
+	Name           string            `json:"name"`
+	Runtime        string            `json:"runtime"`
+	Command        []string          `json:"command"`
+	WorkingDir     string            `json:"workingDir"`
+	Env            map[string]string `json:"env"`
+	RootFS         string            `json:"rootfs,omitempty"`
+	ReadOnlyRootFS bool              `json:"readOnlyRootFS,omitempty"`
+	Mounts         []Mount           `json:"mounts,omitempty"`
+}
+
+type Mount struct {
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
 type WorkloadResponse struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Status        string     `json:"status"`
+	Runtime       string     `json:"runtime,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt,omitempty"`
+	StartedAt     *time.Time `json:"startedAt,omitempty"`
+	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
+	ExitCode      *int       `json:"exitCode,omitempty"`
+	FailureReason string     `json:"failureReason,omitempty"`
 }
 
 type WorkloadLogsResponse struct {

@@ -96,11 +96,7 @@ func run() error {
 			workloads := mgr.List()
 			result := make([]api.WorkloadResponse, 0, len(workloads))
 			for _, workload := range workloads {
-				result = append(result, api.WorkloadResponse{
-					ID:     workload.ID,
-					Name:   workload.Name,
-					Status: string(workload.State),
-				})
+				result = append(result, workloadResponse(workload))
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(result)
@@ -118,12 +114,14 @@ func run() error {
 		}
 
 		workload, err := mgr.Start(engine.Spec{
-			Name:       req.Name,
-			Runtime:    req.Runtime,
-			Command:    req.Command,
-			WorkingDir: req.WorkingDir,
-			Env:        req.Env,
-			RootFS:     req.RootFS,
+			Name:           req.Name,
+			Runtime:        req.Runtime,
+			Command:        req.Command,
+			WorkingDir:     req.WorkingDir,
+			Env:            req.Env,
+			RootFS:         req.RootFS,
+			ReadOnlyRootFS: req.ReadOnlyRootFS,
+			Mounts:         engineMounts(req.Mounts),
 		})
 		if err != nil {
 			if errors.Is(err, engine.ErrNameConflict) {
@@ -136,11 +134,7 @@ func run() error {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(api.WorkloadResponse{
-			ID:     workload.ID,
-			Name:   workload.Name,
-			Status: string(workload.State),
-		})
+		_ = json.NewEncoder(w).Encode(workloadResponse(workload))
 	})
 
 	mux.HandleFunc("DELETE /v1/workloads/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -172,11 +166,7 @@ func run() error {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(api.WorkloadResponse{
-			ID:     workload.ID,
-			Name:   workload.Name,
-			Status: string(workload.State),
-		})
+		_ = json.NewEncoder(w).Encode(workloadResponse(workload))
 	})
 	mux.HandleFunc("/v1/workloads/{name}/logs", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -243,5 +233,27 @@ func run() error {
 			return fmt.Errorf("serve API: %w", err)
 		}
 		return nil
+	}
+}
+
+func engineMounts(mounts []api.Mount) []engine.Mount {
+	result := make([]engine.Mount, 0, len(mounts))
+	for _, mount := range mounts {
+		result = append(result, engine.Mount{Source: mount.Source, Target: mount.Target, ReadOnly: mount.ReadOnly})
+	}
+	return result
+}
+
+func workloadResponse(workload engine.Workload) api.WorkloadResponse {
+	return api.WorkloadResponse{
+		ID:            workload.ID,
+		Name:          workload.Name,
+		Status:        string(workload.State),
+		Runtime:       workload.Runtime,
+		CreatedAt:     workload.CreatedAt,
+		StartedAt:     workload.StartedAt,
+		FinishedAt:    workload.FinishedAt,
+		ExitCode:      workload.ExitCode,
+		FailureReason: workload.FailureReason,
 	}
 }

@@ -11,8 +11,10 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 	//"golang.org/x/tools/go/analysis/passes/stdmethods"
@@ -67,6 +69,9 @@ func NewManager(statePath string) (*Manager, error) {
 	stateChanged := false
 	for _, saved := range state.Workloads {
 		workload := saved.Workload
+		if workload.Runtime == "" {
+			workload.Runtime = saved.Spec.Runtime
+		}
 
 		wasActive := workload.State == StateRunning || workload.State == StateStarting
 		if wasActive {
@@ -88,6 +93,7 @@ func NewManager(statePath string) (*Manager, error) {
 			stdoutPath:     filepath.Join(logDir, "stdout.log"),
 			stderrPath:     filepath.Join(logDir, "stderr.log"),
 			container:      saved.Spec.Runtime == "container",
+			runtimeDeleted: saved.RuntimeDeleted,
 			needsReconcile: wasActive,
 		}
 		m.byID[workload.ID] = entry
@@ -122,9 +128,11 @@ func (m *Manager) ConfigureContainerRuntime(runtime ContainerRuntime, bundleRoot
 	m.bundleRoot = absoluteBundleRoot
 	var reconcileIDs []string
 	for id, entry := range m.byID {
-		if entry.container && entry.needsReconcile {
+		if entry.container {
 			entry.bundleDir = filepath.Join(absoluteBundleRoot, id)
-			reconcileIDs = append(reconcileIDs, id)
+			if entry.needsReconcile {
+				reconcileIDs = append(reconcileIDs, id)
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -195,6 +203,9 @@ func (m *Manager) Start(spec Spec) (Workload, error) {
 	if spec.RootFS != "" {
 		return Workload{}, errors.New("rootfs is only valid for the container runtime")
 	}
+	if spec.ReadOnlyRootFS || len(spec.Mounts) > 0 {
+		return Workload{}, errors.New("filesystem options are only supported by the container runtime")
+	}
 
 	idBytes := make([]byte, 16)
 	if _, err := rand.Read(idBytes); err != nil {
@@ -253,6 +264,7 @@ func (m *Manager) Start(spec Spec) (Workload, error) {
 	workload := Workload{
 		ID:        id,
 		Name:      spec.Name,
+		Runtime:   spec.Runtime,
 		State:     StateRunning,
 		CreatedAt: now,
 		StartedAt: &now,
@@ -283,8 +295,8 @@ func (m *Manager) Start(spec Spec) (Workload, error) {
 }
 
 func (m *Manager) startContainer(spec Spec) (Workload, error) {
-	if spec.RootFS == "" {
-		return Workload{}, errors.New("container rootfs is required")
+	if err := validateContainerSpec(&spec); err != nil {
+		return Workload{}, err
 	}
 
 	idBytes := make([]byte, 16)
@@ -305,18 +317,49 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 		return Workload{}, errors.New("container runtime is unavailable; OCI containers require Linux and runc")
 	}
 	bundleDir := filepath.Join(bundleRoot, id)
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		m.mu.Unlock()
+		return Workload{}, fmt.Errorf("find cache dir: %w", err)
+	}
+	logDir := filepath.Join(cacheDir, "brain", "logs", id)
+	if err := os.MkdirAll(logDir, 0700); err != nil {
+		m.mu.Unlock()
+		return Workload{}, fmt.Errorf("create container log directory: %w", err)
+	}
+	stdoutPath := filepath.Join(logDir, "stdout.log")
+	stdoutLog, err := openRotatingLogWriter(stdoutPath)
+	if err != nil {
+		m.mu.Unlock()
+		return Workload{}, fmt.Errorf("create container stdout log: %w", err)
+	}
+	stderrPath := filepath.Join(logDir, "stderr.log")
+	stderrLog, err := openRotatingLogWriter(stderrPath)
+	if err != nil {
+		_ = stdoutLog.Close()
+		_ = os.RemoveAll(logDir)
+		m.mu.Unlock()
+		return Workload{}, fmt.Errorf("create container stderr log: %w", err)
+	}
 	now := time.Now()
-	workload := Workload{ID: id, Name: spec.Name, State: StateStarting, CreatedAt: now}
+	workload := Workload{ID: id, Name: spec.Name, Runtime: spec.Runtime, State: StateStarting, CreatedAt: now}
 	entry := &managedWorkload{
-		workload:  workload,
-		spec:      spec,
-		done:      make(chan struct{}),
-		container: true,
-		bundleDir: bundleDir,
+		workload:   workload,
+		spec:       spec,
+		done:       make(chan struct{}),
+		container:  true,
+		bundleDir:  bundleDir,
+		stdoutPath: stdoutPath,
+		stderrPath: stderrPath,
+		stdoutLog:  stdoutLog,
+		stderrLog:  stderrLog,
 	}
 	m.byID[id] = entry
 	m.byName[spec.Name] = id
 	if err := m.saveLocked(); err != nil {
+		_ = stdoutLog.Close()
+		_ = stderrLog.Close()
+		_ = os.RemoveAll(logDir)
 		delete(m.byID, id)
 		delete(m.byName, spec.Name)
 		m.mu.Unlock()
@@ -329,7 +372,10 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 			_ = runtime.Kill(context.Background(), id, "KILL")
 			_ = runtime.Delete(context.Background(), id, true)
 		}
+		_ = stdoutLog.Close()
+		_ = stderrLog.Close()
 		_ = os.RemoveAll(bundleDir)
+		_ = os.RemoveAll(logDir)
 		m.mu.Lock()
 		delete(m.byID, id)
 		delete(m.byName, spec.Name)
@@ -341,14 +387,12 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 		return Workload{}, cause
 	}
 
-	if err := runtime.WriteBundle(bundleDir, spec.RootFS, spec.WorkingDir, spec.Command, spec.Env); err != nil {
+	if err := runtime.WriteBundle(bundleDir, spec.RootFS, spec.WorkingDir, spec.Command, spec.Env, spec.ReadOnlyRootFS, spec.Mounts); err != nil {
 		return cleanup(false, fmt.Errorf("write OCI bundle: %w", err))
 	}
-	if err := runtime.Create(context.Background(), id, bundleDir); err != nil {
-		return cleanup(true, fmt.Errorf("create OCI container: %w", err))
-	}
-	if err := runtime.Start(context.Background(), id); err != nil {
-		return cleanup(true, fmt.Errorf("start OCI container: %w", err))
+	command, err := runtime.Run(context.Background(), id, bundleDir, stdoutLog, stderrLog)
+	if err != nil {
+		return cleanup(true, fmt.Errorf("run OCI container: %w", err))
 	}
 
 	m.mu.Lock()
@@ -356,6 +400,7 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 	now = time.Now()
 	entry.workload.State = StateRunning
 	entry.workload.StartedAt = &now
+	entry.command = command
 	if err := m.saveLocked(); err != nil {
 		m.mu.Unlock()
 		return cleanup(true, fmt.Errorf("save running container: %w", err))
@@ -363,8 +408,131 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 	workload = entry.workload
 	m.mu.Unlock()
 
-	go m.monitorContainer(id, runtime)
+	go m.waitContainer(id, command, runtime)
 	return workload, nil
+}
+
+func (m *Manager) waitContainer(id string, command *exec.Cmd, runtime ContainerRuntime) {
+	err := command.Wait()
+	state, stateErr := runtime.State(context.Background(), id)
+	deleteErr := runtime.Delete(context.Background(), id, true)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, exists := m.byID[id]
+	if !exists {
+		return
+	}
+	if entry.stdoutLog != nil {
+		_ = entry.stdoutLog.Close()
+	}
+	if entry.stderrLog != nil {
+		_ = entry.stderrLog.Close()
+	}
+	now := time.Now()
+	entry.workload.FinishedAt = &now
+	if stateErr != nil || state.Status != "stopped" {
+		entry.workload.State = StateFailed
+		if err != nil {
+			entry.workload.FailureReason = fmt.Sprintf("OCI runtime exited: %v", err)
+		} else if stateErr != nil {
+			entry.workload.FailureReason = fmt.Sprintf("inspect OCI container after exit: %v", stateErr)
+		} else {
+			entry.workload.FailureReason = fmt.Sprintf("OCI container ended in unexpected state %q", state.Status)
+		}
+	} else {
+		code := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				code = exitErr.ExitCode()
+			} else {
+				entry.workload.State = StateFailed
+				entry.workload.FailureReason = err.Error()
+			}
+		}
+		if entry.workload.State != StateFailed {
+			entry.workload.ExitCode = &code
+			if entry.stopRequested {
+				entry.workload.State = StateStopped
+			} else {
+				entry.workload.State = StateExited
+			}
+		}
+	}
+	entry.runtimeDeleted = deleteErr == nil
+	if deleteErr != nil {
+		log.Printf("delete exited OCI container (id %s): %v", id, deleteErr)
+	}
+	if saveErr := m.saveLocked(); saveErr != nil {
+		log.Printf("save OCI container exit state (id %s): %v", id, saveErr)
+	}
+	if entry.done != nil {
+		close(entry.done)
+	}
+}
+
+func validateContainerSpec(spec *Spec) error {
+	if spec.RootFS == "" {
+		return errors.New("container rootfs is required")
+	}
+	if !filepath.IsAbs(spec.RootFS) {
+		return errors.New("container rootfs path must be absolute")
+	}
+	rootfs, err := filepath.Abs(spec.RootFS)
+	if err != nil {
+		return fmt.Errorf("resolve container rootfs: %w", err)
+	}
+	rootfs, err = filepath.EvalSymlinks(rootfs)
+	if err != nil {
+		return fmt.Errorf("resolve container rootfs symlinks: %w", err)
+	}
+	info, err := os.Stat(rootfs)
+	if err != nil {
+		return fmt.Errorf("inspect container rootfs: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("container rootfs %q is not a directory", rootfs)
+	}
+	spec.RootFS = rootfs
+	if spec.WorkingDir == "" {
+		spec.WorkingDir = "/"
+	}
+	if !pathpkg.IsAbs(spec.WorkingDir) || pathpkg.Clean(spec.WorkingDir) != spec.WorkingDir {
+		return errors.New("container working directory must be a clean absolute path")
+	}
+	targets := make([]string, 0, len(spec.Mounts))
+	for index := range spec.Mounts {
+		mount := &spec.Mounts[index]
+		if mount.Source == "" {
+			return fmt.Errorf("mount %d source is required", index)
+		}
+		if !filepath.IsAbs(mount.Source) {
+			return fmt.Errorf("mount %d source path must be absolute", index)
+		}
+		source, err := filepath.Abs(mount.Source)
+		if err != nil {
+			return fmt.Errorf("resolve mount %d source: %w", index, err)
+		}
+		source, err = filepath.EvalSymlinks(source)
+		if err != nil {
+			return fmt.Errorf("resolve mount %d source symlinks: %w", index, err)
+		}
+		if _, err := os.Stat(source); err != nil {
+			return fmt.Errorf("inspect mount %d source: %w", index, err)
+		}
+		mount.Source = source
+		if !pathpkg.IsAbs(mount.Target) || pathpkg.Clean(mount.Target) != mount.Target || mount.Target == "/" {
+			return fmt.Errorf("mount %d target must be a clean absolute path other than /", index)
+		}
+		for _, previous := range targets {
+			if previous == mount.Target || strings.HasPrefix(mount.Target, strings.TrimSuffix(previous, "/")+"/") || strings.HasPrefix(previous, strings.TrimSuffix(mount.Target, "/")+"/") {
+				return fmt.Errorf("mount %d target overlaps another mount target", index)
+			}
+		}
+		targets = append(targets, mount.Target)
+	}
+	return nil
 }
 
 func (m *Manager) monitorContainer(id string, runtime ContainerRuntime) {
@@ -651,10 +819,6 @@ func (m *Manager) Logs(name string) ([]byte, []byte, error) {
 		return nil, nil, fmt.Errorf("workload %q not found", name)
 	}
 	entry := m.byID[id]
-	if entry.container {
-		m.mu.Unlock()
-		return nil, nil, errors.New("container logs are not available in the OCI proof of concept")
-	}
 	stdoutPath := entry.stdoutPath
 	stderrPath := entry.stderrPath
 	m.mu.Unlock()
@@ -689,8 +853,9 @@ func (m *Manager) saveLocked() error {
 
 	for _, entry := range m.byID {
 		state.Workloads = append(state.Workloads, persistedWorkload{
-			Workload: entry.workload,
-			Spec:     entry.spec,
+			Workload:       entry.workload,
+			Spec:           entry.spec,
+			RuntimeDeleted: entry.runtimeDeleted,
 		})
 	}
 	return writePersistedState(m.statePath, state)

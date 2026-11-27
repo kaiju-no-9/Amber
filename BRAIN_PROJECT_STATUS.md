@@ -54,7 +54,7 @@ spec:
   env: {}
 ```
 
-This milestone is **implemented but not accepted**. Builds pass on macOS, but OCI container execution, `runc` lifecycle behavior, and runtime recovery still need Linux acceptance checks. Container log capture is not implemented in this proof of concept.
+This milestone is **implemented but not accepted**. Builds pass on macOS, but OCI container execution, `runc` lifecycle behavior, and runtime recovery still need Linux acceptance checks. M7 adds foreground log capture for newly started containers; daemon-restart recovery still cannot restore their original process waiter or exit status.
 
 ## Milestone 6 — OCI image management proof of concept
 
@@ -81,17 +81,26 @@ spec:
 
 Pull the image first with `brain images pull busybox:latest`. Container execution still requires Linux and `runc`.
 
+## Milestone 7 — Container configuration and storage proof of concept
+
+The implementation now supports `readOnlyRootFS` and bind mounts with `source`, `target`, and optional `readOnly` fields. Relative host sources resolve against the YAML file and are canonicalized. The daemon rechecks sources and targets. Nested/duplicate targets are rejected, mount parents cannot traverse rootfs symlinks, and source/destination file-versus-directory types must match. OCI mount options are generated internally.
+
+Each workload receives a private copy of the supplied or image rootfs inside its OCI bundle. The OCI root path is bundle-relative. Cleanup deletes the private bundle copy and never removes the caller's source rootfs or bind mount source. `brain inspect NAME` returns lifecycle metadata without exposing environment variables.
+
+New container starts use foreground `runc run --keep`; the daemon captures stdout/stderr into the rotating workload logs, records the command exit status after checking the OCI state, and deletes the retained runtime state. Recovered containers after a daemon crash still cannot recover their original exit code.
+
+This milestone is **implemented but not accepted**. No Linux integration checks have been run. Rootfs copying rejects special files such as device nodes and does not preserve file ownership, xattrs, or hardlink relationships, so some images may not work as expected. Verify read-only behavior, bind mount permissions, log capture, exit codes, and cleanup with `runc` on Linux before relying on this path.
+
 ## Remaining milestones
 
-Milestones 7–9 and optional 10 are not implemented yet:
+Milestones 8–9 and optional 10 are not implemented yet:
 
-1. Container root filesystem management, mounts, and full OCI workload configuration.
-2. Linux CPU/memory controls and networking.
-3. Security review, Linux integration coverage, packaging, and release hardening.
-4. Optional experimental custom runtime using Linux namespaces and cgroups.
+1. Linux CPU/memory controls and networking.
+2. Security review, Linux integration coverage, packaging and release hardening. Milestone 7 still needs Linux acceptance checks.
+3. Optional experimental custom runtime using Linux namespaces and cgroups.
 
 OCI execution, namespaces, cgroups, and networking require a Linux development environment. This checkout is being developed on macOS (`darwin/arm64`), so those behaviors need verification inside a Linux VM or host. The process backend must continue to reject container-only settings rather than silently treating them as process settings.
 
 ## Local changes
 
-Milestone 6 implementation changes are local in the working tree and have not been pushed to GitHub.
+Milestone 7 implementation changes are local in the working tree and have not been pushed to GitHub.

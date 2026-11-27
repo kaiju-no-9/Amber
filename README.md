@@ -78,6 +78,7 @@ In a second terminal, also from the repository root:
 ./brain validate examples/hello.yml
 ./brain run examples/hello.yml
 ./brain ps
+./brain inspect hello
 ./brain logs hello
 ~~~
 
@@ -116,6 +117,10 @@ brain images list
 
 Then use `image: busybox:latest` instead of `rootfs:` in a `runtime: container` workload and run it on Linux with `runc` available. Image pulls select the host architecture's Linux image. The pull is explicit; `brain run` uses the cached image and does not contact a registry.
 
+Container workloads may set `readOnlyRootFS: true` and declare bind mounts under `mounts`, with host `source`, container `target`, and optional `readOnly: true`. Relative mount sources resolve from the YAML file's directory. Brain copies the rootfs into a workload-private bundle before launch, so removing the workload does not delete the original rootfs or bind mount sources. These settings still need Linux acceptance checks.
+
+See [examples/container-mount.yml](examples/container-mount.yml) for the configuration shape.
+
 ## <samp>› commands</samp>
 
 | Command | Action |
@@ -125,6 +130,7 @@ Then use `image: busybox:latest` instead of `rootfs:` in a `runtime: container` 
 | `brain run FILE` | Create and start a workload |
 | `brain ps` | List workloads |
 | `brain get NAME` | Inspect workload ID and state |
+| `brain inspect NAME` | Show lifecycle metadata as JSON |
 | `brain logs NAME` | Print captured output |
 | `brain logs -f NAME` | Follow output (one-second polling) |
 | `brain stop NAME` | Interrupt; force-kill after five seconds if needed |
@@ -137,9 +143,10 @@ Then use `image: busybox:latest` instead of `rootfs:` in a `runtime: container` 
 ~~~text
 YAML + CLI + local API + process lifecycle + logs      ✓ current
 OCI image pull + digest verification + root filesystem → implemented; Linux acceptance pending
-OCI bundle + Linux runtime                            → proof of concept; Linux acceptance pending
-Mounts / resources / networking / security hardening → planned
-Networking + mounts + Linux integration hardening     → planned
+OCI bundle + image + rootfs + mounts                  → proof of concept; Linux acceptance pending
+Container logs / exit codes                              → implemented; Linux acceptance pending
+Resources / networking / security hardening               → planned
+Security review, packaging and release hardening      → planned
 ~~~
 
 Container execution, namespaces, cgroups, and networking require Linux verification. Brain is a learning project and not a production container engine or Docker replacement.

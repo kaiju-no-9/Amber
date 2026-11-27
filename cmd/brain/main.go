@@ -6,6 +6,7 @@ import (
 	"brain/internal/config"
 	"brain/internal/images"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -83,6 +84,18 @@ func execute(args []string) error {
 			workload.ID, workload.Name, workload.Status)
 		return nil
 	}
+	if len(args) == 2 && args[0] == "inspect" {
+		workload, err := client.GetWorkload(context.Background(), "./brain.sock", args[1])
+		if err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(workload, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encode workload inspection: %w", err)
+		}
+		fmt.Println(string(data))
+		return nil
+	}
 	if len(args) == 2 && args[0] == "rm" {
 		if err := client.RemoveWorkload(context.Background(), "./brain.sock", args[1]); err != nil {
 			return err
@@ -92,7 +105,7 @@ func execute(args []string) error {
 	}
 
 	if len(args) != 2 {
-		return fmt.Errorf("usage: brain <health|ps|validate|run|stop|logs [-f]|get|rm|images> [NAME|FILE]")
+		return fmt.Errorf("usage: brain <health|ps|validate|run|stop|logs [-f]|get|inspect|rm|images> [NAME|FILE]")
 	}
 
 	command, path := args[0], args[1]
@@ -120,12 +133,14 @@ func execute(args []string) error {
 			context.Background(),
 			"./brain.sock",
 			api.CreateWorkloadRequest{
-				Name:       workload.Metadata.Name,
-				Runtime:    workload.Spec.Runtime,
-				Command:    workload.Spec.Command,
-				WorkingDir: workload.Spec.WorkingDir,
-				Env:        workload.Spec.Env,
-				RootFS:     workload.Spec.RootFS,
+				Name:           workload.Metadata.Name,
+				Runtime:        workload.Spec.Runtime,
+				Command:        workload.Spec.Command,
+				WorkingDir:     workload.Spec.WorkingDir,
+				Env:            workload.Spec.Env,
+				RootFS:         workload.Spec.RootFS,
+				ReadOnlyRootFS: workload.Spec.ReadOnlyRootFS,
+				Mounts:         apiMounts(workload.Spec.Mounts),
 			},
 		)
 		if err != nil {
@@ -137,6 +152,14 @@ func execute(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q; use health, validate, or run", command)
 	}
+}
+
+func apiMounts(mounts []config.Mount) []api.Mount {
+	result := make([]api.Mount, 0, len(mounts))
+	for _, mount := range mounts {
+		result = append(result, api.Mount{Source: mount.Source, Target: mount.Target, ReadOnly: mount.ReadOnly})
+	}
+	return result
 }
 
 func imageCommand(args []string) error {

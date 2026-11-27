@@ -1,0 +1,15 @@
+apiVersion: brain.dev/v1alpha1
+kind: Workload
+metadata:
+  name: container-mount-demo
+spec:
+  runtime: container
+  image: busybox:latest
+  command: ["/bin/ls", "-la", "/data"]
+  workingDir: /
+  env: {}
+  readOnlyRootFS: true
+  mounts:
+    - source: ./container-data
+      target: /data
+      readOnly: true

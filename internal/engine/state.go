@@ -9,8 +9,9 @@ import (
 )
 
 type persistedWorkload struct {
-	Workload Workload `json:"workload"`
-	Spec     Spec     `json:"spec"`
+	Workload       Workload `json:"workload"`
+	Spec           Spec     `json:"spec"`
+	RuntimeDeleted bool     `json:"runtimeDeleted,omitempty"`
 }
 
 type persistedState struct {

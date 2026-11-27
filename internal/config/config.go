@@ -34,12 +34,20 @@ type Metadata struct {
 }
 
 type Spec struct {
-	Runtime    string            `yaml:"runtime"`
-	Command    []string          `yaml:"command"`
-	WorkingDir string            `yaml:"workingDir"`
-	Env        map[string]string `yaml:"env"`
-	RootFS     string            `yaml:"rootfs"`
-	Image      string            `yaml:"image"`
+	Runtime        string            `yaml:"runtime"`
+	Command        []string          `yaml:"command"`
+	WorkingDir     string            `yaml:"workingDir"`
+	Env            map[string]string `yaml:"env"`
+	RootFS         string            `yaml:"rootfs"`
+	Image          string            `yaml:"image"`
+	ReadOnlyRootFS bool              `yaml:"readOnlyRootFS"`
+	Mounts         []Mount           `yaml:"mounts"`
+}
+
+type Mount struct {
+	Source   string `yaml:"source"`
+	Target   string `yaml:"target"`
+	ReadOnly bool   `yaml:"readOnly,omitempty"`
 }
 
 func Load(path string) (Workload, error) {
@@ -82,6 +90,10 @@ func Load(path string) (Workload, error) {
 			workload.Spec.RootFS = filepath.Join(base, workload.Spec.RootFS)
 		}
 		if workload.Spec.RootFS != "" {
+			workload.Spec.RootFS, err = filepath.EvalSymlinks(workload.Spec.RootFS)
+			if err != nil {
+				return Workload{}, fmt.Errorf("resolve spec.rootfs: %w", err)
+			}
 			rootfsInfo, err := os.Stat(workload.Spec.RootFS)
 			if err != nil {
 				return Workload{}, fmt.Errorf("inspect spec.rootfs: %w", err)
@@ -89,6 +101,24 @@ func Load(path string) (Workload, error) {
 			if !rootfsInfo.IsDir() {
 				return Workload{}, fmt.Errorf("spec.rootfs %q is not a directory", workload.Spec.RootFS)
 			}
+		}
+		for i := range workload.Spec.Mounts {
+			source := workload.Spec.Mounts[i].Source
+			if !filepath.IsAbs(source) {
+				source = filepath.Join(base, source)
+			}
+			source, err = filepath.Abs(source)
+			if err != nil {
+				return Workload{}, fmt.Errorf("resolve spec.mounts[%d].source: %w", i, err)
+			}
+			source, err = filepath.EvalSymlinks(source)
+			if err != nil {
+				return Workload{}, fmt.Errorf("resolve spec.mounts[%d].source: %w", i, err)
+			}
+			if _, err := os.Stat(source); err != nil {
+				return Workload{}, fmt.Errorf("inspect spec.mounts[%d].source: %w", i, err)
+			}
+			workload.Spec.Mounts[i].Source = source
 		}
 	} else {
 		if workload.Spec.WorkingDir == "" {
@@ -116,8 +146,8 @@ func (w Workload) Validate() error {
 	}
 	switch w.Spec.Runtime {
 	case "process":
-		if w.Spec.RootFS != "" || w.Spec.Image != "" {
-			problems = append(problems, "spec.rootfs and spec.image are only valid when spec.runtime is container")
+		if w.Spec.RootFS != "" || w.Spec.Image != "" || w.Spec.ReadOnlyRootFS || len(w.Spec.Mounts) > 0 {
+			problems = append(problems, "container filesystem options are only valid when spec.runtime is container")
 		}
 	case "container":
 		if (w.Spec.RootFS == "") == (w.Spec.Image == "") {
@@ -127,6 +157,23 @@ func (w Workload) Validate() error {
 			if _, err := images.ParseReference(w.Spec.Image); err != nil {
 				problems = append(problems, "spec.image is invalid: "+err.Error())
 			}
+		}
+		seenTargets := make([]string, 0, len(w.Spec.Mounts))
+		for i, mount := range w.Spec.Mounts {
+			if mount.Source == "" {
+				problems = append(problems, fmt.Sprintf("spec.mounts[%d].source is required", i))
+			}
+			if mount.Target == "" || !pathpkg.IsAbs(mount.Target) || pathpkg.Clean(mount.Target) != mount.Target || mount.Target == "/" {
+				problems = append(problems, fmt.Sprintf("spec.mounts[%d].target must be a clean absolute container path other than /", i))
+				continue
+			}
+			for _, previous := range seenTargets {
+				if previous == mount.Target || strings.HasPrefix(mount.Target, strings.TrimSuffix(previous, "/")+"/") || strings.HasPrefix(previous, strings.TrimSuffix(mount.Target, "/")+"/") {
+					problems = append(problems, fmt.Sprintf("spec.mounts[%d].target overlaps another mount target", i))
+					break
+				}
+			}
+			seenTargets = append(seenTargets, mount.Target)
 		}
 	default:
 		problems = append(problems, "spec.runtime must be process or container")

@@ -4,6 +4,8 @@ package engine
 
 import (
 	"context"
+	"io"
+	"os/exec"
 	//"os/signal"
 )
 
@@ -15,9 +17,10 @@ type RuntimeState struct {
 }
 
 type ContainerRuntime interface {
-	WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string) error
+	WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []Mount) error
 	Create(ctx context.Context, id, bundleDir string) error
 	Start(ctx context.Context, id string) error
+	Run(ctx context.Context, id, bundleDir string, stdout, stderr io.Writer) (*exec.Cmd, error)
 	State(ctx context.Context, id string) (RuntimeState, error)
 	Kill(ctx context.Context, id, signal string) error
 	Delete(ctx context.Context, id string, force bool) error
