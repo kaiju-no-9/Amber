@@ -141,6 +141,7 @@ func execute(args []string) error {
 				RootFS:         workload.Spec.RootFS,
 				ReadOnlyRootFS: workload.Spec.ReadOnlyRootFS,
 				Mounts:         apiMounts(workload.Spec.Mounts),
+				Resources:      api.ResourceLimits{Memory: workload.Spec.Resources.Memory, CPUs: workload.Spec.Resources.CPUs},
 			},
 		)
 		if err != nil {

@@ -22,6 +22,12 @@ type Spec struct {
 	RootFS         string
 	ReadOnlyRootFS bool
 	Mounts         []Mount
+	Resources      ResourceLimits
+}
+
+type ResourceLimits struct {
+	Memory string
+	CPUs   string
 }
 
 type Mount struct {

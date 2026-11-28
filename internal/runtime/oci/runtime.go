@@ -21,8 +21,8 @@ type Runtime struct {
 
 var _ engine.ContainerRuntime = (*Runtime)(nil)
 
-func (r *Runtime) WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []engine.Mount) error {
-	return WriteBundle(bundleDir, rootfsDir, workingDir, command, env, readOnlyRootFS, mounts)
+func (r *Runtime) WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []engine.Mount, limits engine.ResourceLimits) error {
+	return WriteBundle(bundleDir, rootfsDir, workingDir, command, env, readOnlyRootFS, mounts, limits)
 }
 
 func NewRuntime(binaryPath, stateRoot string) (*Runtime, error) {

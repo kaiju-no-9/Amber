@@ -17,7 +17,7 @@ type RuntimeState struct {
 }
 
 type ContainerRuntime interface {
-	WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []Mount) error
+	WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []Mount, limits ResourceLimits) error
 	Create(ctx context.Context, id, bundleDir string) error
 	Start(ctx context.Context, id string) error
 	Run(ctx context.Context, id, bundleDir string, stdout, stderr io.Writer) (*exec.Cmd, error)

@@ -2,6 +2,7 @@ package oci
 
 import (
 	"brain/internal/engine"
+	"brain/internal/resources"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
-func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []engine.Mount) error {
+func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env map[string]string, readOnlyRootFS bool, mounts []engine.Mount, resourceLimits engine.ResourceLimits) error {
 	if len(command) == 0 || command[0] == "" {
 		return fmt.Errorf("container command is required")
 	}
@@ -93,6 +94,18 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 			return fmt.Errorf("restore rootfs directory permissions: %w", err)
 		}
 	}
+	limits, err := resources.Parse(resourceLimits.Memory, resourceLimits.CPUs)
+	if err != nil {
+		return fmt.Errorf("invalid resource limits: %w", err)
+	}
+	linuxResources := &specs.LinuxResources{}
+	if limits.MemoryBytes > 0 {
+		linuxResources.Memory = &specs.LinuxMemory{Limit: &limits.MemoryBytes}
+	}
+	if limits.CPUQuota > 0 {
+		period := resources.CPUPeriod
+		linuxResources.CPU = &specs.LinuxCPU{Quota: &limits.CPUQuota, Period: &period}
+	}
 	config := specs.Spec{
 		Version: specs.Version,
 		Process: &specs.Process{
@@ -107,7 +120,7 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 			Readonly: readOnlyRootFS,
 		},
 		Mounts: ociMounts,
-		Linux: &specs.Linux{Namespaces: []specs.LinuxNamespace{
+		Linux: &specs.Linux{Resources: linuxResources, Namespaces: []specs.LinuxNamespace{
 			{Type: specs.PIDNamespace},
 			{Type: specs.NetworkNamespace},
 			{Type: specs.MountNamespace},

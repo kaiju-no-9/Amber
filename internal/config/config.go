@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"brain/internal/images"
+	"brain/internal/resources"
 	"gopkg.in/yaml.v3"
 )
 
@@ -42,6 +43,12 @@ type Spec struct {
 	Image          string            `yaml:"image"`
 	ReadOnlyRootFS bool              `yaml:"readOnlyRootFS"`
 	Mounts         []Mount           `yaml:"mounts"`
+	Resources      ResourceLimits    `yaml:"resources"`
+}
+
+type ResourceLimits struct {
+	Memory string `yaml:"memory"`
+	CPUs   string `yaml:"cpus"`
 }
 
 type Mount struct {
@@ -146,8 +153,8 @@ func (w Workload) Validate() error {
 	}
 	switch w.Spec.Runtime {
 	case "process":
-		if w.Spec.RootFS != "" || w.Spec.Image != "" || w.Spec.ReadOnlyRootFS || len(w.Spec.Mounts) > 0 {
-			problems = append(problems, "container filesystem options are only valid when spec.runtime is container")
+		if w.Spec.RootFS != "" || w.Spec.Image != "" || w.Spec.ReadOnlyRootFS || len(w.Spec.Mounts) > 0 || w.Spec.Resources.Memory != "" || w.Spec.Resources.CPUs != "" {
+			problems = append(problems, "container options are only valid when spec.runtime is container")
 		}
 	case "container":
 		if (w.Spec.RootFS == "") == (w.Spec.Image == "") {
@@ -157,6 +164,9 @@ func (w Workload) Validate() error {
 			if _, err := images.ParseReference(w.Spec.Image); err != nil {
 				problems = append(problems, "spec.image is invalid: "+err.Error())
 			}
+		}
+		if _, err := resources.Parse(w.Spec.Resources.Memory, w.Spec.Resources.CPUs); err != nil {
+			problems = append(problems, "spec.resources: "+err.Error())
 		}
 		seenTargets := make([]string, 0, len(w.Spec.Mounts))
 		for i, mount := range w.Spec.Mounts {

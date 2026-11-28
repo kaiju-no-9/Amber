@@ -122,6 +122,7 @@ func run() error {
 			RootFS:         req.RootFS,
 			ReadOnlyRootFS: req.ReadOnlyRootFS,
 			Mounts:         engineMounts(req.Mounts),
+			Resources:      engine.ResourceLimits{Memory: req.Resources.Memory, CPUs: req.Resources.CPUs},
 		})
 		if err != nil {
 			if errors.Is(err, engine.ErrNameConflict) {

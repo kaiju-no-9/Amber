@@ -93,9 +93,9 @@ This milestone is **implemented but not accepted**. No Linux integration checks 
 
 ## Remaining milestones
 
-Milestones 8–9 and optional 10 are not implemented yet:
+Milestone 8 is partially implemented. Milestone 9 and optional 10 are not implemented yet:
 
-1. Linux CPU/memory controls and networking.
+1. Linux CPU/memory controls are wired from YAML through the daemon into OCI cgroup settings. Container YAML accepts `resources.memory` (positive bytes, B, Ki, Mi, Gi, or Ti) and `resources.cpus` (positive decimal, in CPU cores). Process workloads reject these options. The daemon and config loader both validate values. Linux enforcement still needs acceptance on a Linux host with delegated CPU and memory controllers. Port publishing and other networking configuration remain unimplemented; containers currently receive an isolated network namespace without an interface setup.
 2. Security review, Linux integration coverage, packaging and release hardening. Milestone 7 still needs Linux acceptance checks.
 3. Optional experimental custom runtime using Linux namespaces and cgroups.
 
@@ -103,4 +103,8 @@ OCI execution, namespaces, cgroups, and networking require a Linux development e
 
 ## Local changes
 
-Milestone 7 implementation changes are local in the working tree and have not been pushed to GitHub.
+Milestone 8 CPU and memory limit wiring is implemented locally and has not been committed or pushed. Port publishing remains unimplemented.
+- `resources.memory` accepts positive byte values with optional `B`, `Ki`, `Mi`, `Gi`, or `Ti` suffixes.
+- `resources.cpus` accepts a positive decimal core count and maps it to a 100 ms OCI CFS quota.
+- The config loader and daemon API both validate values; process workloads reject container resource settings.
+- OCI cgroup settings request CPU and memory limits. Enforcement depends on Linux cgroup availability and still needs Linux acceptance checks.

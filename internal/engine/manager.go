@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	//"internal/runtime/exithook"
+	"brain/internal/resources"
 	"log"
 	"os"
 	"os/exec"
@@ -195,6 +196,9 @@ func (m *Manager) Start(spec Spec) (Workload, error) {
 		return Workload{}, errors.New("workload command is required")
 	}
 	if spec.Runtime == "container" {
+		if _, err := resources.Parse(spec.Resources.Memory, spec.Resources.CPUs); err != nil {
+			return Workload{}, fmt.Errorf("invalid container resource limits: %w", err)
+		}
 		return m.startContainer(spec)
 	}
 	if spec.Runtime != "process" {
@@ -203,8 +207,8 @@ func (m *Manager) Start(spec Spec) (Workload, error) {
 	if spec.RootFS != "" {
 		return Workload{}, errors.New("rootfs is only valid for the container runtime")
 	}
-	if spec.ReadOnlyRootFS || len(spec.Mounts) > 0 {
-		return Workload{}, errors.New("filesystem options are only supported by the container runtime")
+	if spec.ReadOnlyRootFS || len(spec.Mounts) > 0 || spec.Resources.Memory != "" || spec.Resources.CPUs != "" {
+		return Workload{}, errors.New("container options are only supported by the container runtime")
 	}
 
 	idBytes := make([]byte, 16)
@@ -387,7 +391,7 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 		return Workload{}, cause
 	}
 
-	if err := runtime.WriteBundle(bundleDir, spec.RootFS, spec.WorkingDir, spec.Command, spec.Env, spec.ReadOnlyRootFS, spec.Mounts); err != nil {
+	if err := runtime.WriteBundle(bundleDir, spec.RootFS, spec.WorkingDir, spec.Command, spec.Env, spec.ReadOnlyRootFS, spec.Mounts, spec.Resources); err != nil {
 		return cleanup(false, fmt.Errorf("write OCI bundle: %w", err))
 	}
 	command, err := runtime.Run(context.Background(), id, bundleDir, stdoutLog, stderrLog)
