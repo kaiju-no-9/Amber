@@ -127,6 +127,22 @@ Container workloads may request one TCP port mapping. Brain binds the host side 
 
 Linux acceptance steps are listed in [docs/linux-acceptance.md](docs/linux-acceptance.md). They have not been run from this macOS development environment.
 
+## <samp>› resource parser benchmark</samp>
+
+Run the custom Go benchmarks for the resource limit parser from the repository root:
+
+~~~bash
+go test ./internal/resources \
+  -run '^$' \
+  -bench '^BenchmarkParseResourceLimits$' \
+  -benchmem \
+  -count=5
+~~~
+
+The benchmark compares parsing memory and CPU limits together, a fractional CPU limit, and memory alone. The recorded run below used Go on macOS arm64 with an Apple M2. Parsing both memory and CPU values took about 400 ns/op and 256 B/op (14 allocations); memory-only parsing took about 81 ns/op with no allocations in that run. Results depend on the machine and Go version. This measures configuration parsing only; it does not measure container startup or whether Linux cgroups enforce the limits.
+
+![Terminal output from the resource limit parser benchmark on macOS arm64](assets/benchmark-parse-resource-limits.png)
+
 ## <samp>› commands</samp>
 
 | Command | Action |
