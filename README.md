@@ -10,7 +10,7 @@ Define a workload. Send it to the local daemon. Follow its lifecycle.
 
 <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.27 or later" />
 <img src="https://img.shields.io/badge/control%20plane-local-343A40?style=for-the-badge" alt="Local control plane" />
-<img src="https://img.shields.io/badge/runtime-host%20process-E6A23C?style=for-the-badge" alt="Current runtime: host process" />
+<img src="https://img.shields.io/badge/runtime-process%20%2B%20OCI%20proof%20of%20concept-E6A23C?style=for-the-badge" alt="Process runtime and OCI proof of concept" />
 
 </div>
 
@@ -32,11 +32,12 @@ Today, Brain runs **ordinary host processes** through braind and has an OCI runt
 
 | Capability | What Brain does today |
 |---|---|
-| **YAML workloads** | Validates a versioned workload schema, command, runtime, name, and environment keys. |
+| **YAML workloads** | Strictly validates versioned process and container workload definitions. |
 | **Local daemon** | Exposes a versioned HTTP API over an owner-only Unix socket. |
-| **Workload lifecycle** | Starts, lists, inspects, stops, and removes named host processes. |
+| **Workload lifecycle** | Starts, lists, inspects, stops, and removes named workloads. |
 | **Logs** | Captures stdout and stderr separately, rotates each stream, and supports follow mode. |
 | **Persistent metadata** | Saves workload state and marks previously running workloads failed after restart, since process reattachment is not implemented. |
+| **OCI container proof of concept** | Uses `runc` on Linux; supports pulled images, rootfs settings, bind mounts, resource limits, and loopback TCP publishing. Linux acceptance is pending. |
 
 ## <samp>› workload flow</samp>
 
@@ -44,17 +45,9 @@ Today, Brain runs **ordinary host processes** through braind and has an OCI runt
   <img src="assets/brain-container-flow.png" width="100%" alt="Brain container runtime architecture flow chart" />
 </div>
 
-<p align="center"><samp>CURRENT: CLI → daemon → process &nbsp; · &nbsp; PLANNED: registry, OCI runtime, networking, volumes</samp></p>
+<p align="center"><samp>CLI → local daemon → process runtime or Linux OCI proof of concept</samp></p>
 
-For a process workload, the CLI validates YAML and calls the daemon over an owner-only Unix socket. The manager starts the host process, records lifecycle state, and captures its logs. The OCI proof of concept can pull Linux images into a local cache, prepare a root filesystem and bundle, then delegate container setup to an OCI runtime on Linux.
-
-## <samp>› technology</samp>
-
-- **Go** for the CLI, daemon, and workload manager
-- **YAML v3** for strict workload configuration decoding
-- **HTTP over Unix sockets** for local CLI-to-daemon requests
-- **Go os/exec** for the current direct host-process backend
-- **JSON state and local rotating log files** for persistence
+The CLI validates each workload and sends it to `braind` over an owner-only Unix socket. The daemon manages its lifecycle and logs. Container mode is an OCI proof of concept for Linux and still needs Linux acceptance checks.
 
 ## <samp>› quick start</samp>
 
@@ -108,38 +101,18 @@ spec:
     APP_ENV: development
 ~~~
 
-Commands are argument arrays and run directly; Brain does not invoke a shell implicitly. Set an explicit shell command when shell behavior is needed.
-
-For the Linux OCI proof of concept, first pull an image into Brain's per-user cache:
+`command` is an argument array and runs directly; Brain does not invoke a shell. Process workloads run on the host. Container workloads require Linux and `runc`. Pull an image before using it:
 
 ~~~bash
 brain images pull busybox:latest
 brain images list
 ~~~
 
-Then use `image: busybox:latest` instead of `rootfs:` in a `runtime: container` workload and run it on Linux with `runc` available. Image pulls select the host architecture's Linux image. The pull is explicit; `brain run` uses the cached image and does not contact a registry.
-
-Container workloads may set `readOnlyRootFS: true` and declare bind mounts under `mounts`, with host `source`, container `target`, and optional `readOnly: true`. Relative mount sources resolve from the YAML file's directory. Brain copies the rootfs into a workload-private bundle before launch, so removing the workload does not delete the original rootfs or bind mount sources. These settings still need Linux acceptance checks.
-
-See [examples/container-mount.yml](examples/container-mount.yml) for the configuration shape.
-
-Container workloads may request one TCP port mapping. Brain binds the host side to loopback (`127.0.0.1`) and forwards it to the container's loopback interface. Linux `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` are required; this does not provide outbound networking or rootless support. CPU and memory limits can be set with `resources.cpus` (fractional CPU cores) and `resources.memory` (bytes or `Ki`/`Mi`/`Gi`/`Ti`). See [examples/container-port.yml](examples/container-port.yml). Review [docs/security-model.md](docs/security-model.md) before using the OCI proof of concept.
-
-Linux acceptance steps are listed in [docs/linux-acceptance.md](docs/linux-acceptance.md). They have not been run from this macOS development environment.
+Use `image: busybox:latest` in a container workload after pulling it. Examples: [container image](examples/container-image.yml), [bind mount](examples/container-mount.yml), and [resource limits and loopback port](examples/container-port.yml). Container mounts, networking, and cgroups still need Linux acceptance. Read the [security model](docs/security-model.md) before trying container mode.
 
 ## <samp>› resource parser benchmark</samp>
 
-Run the custom Go benchmarks for the resource limit parser from the repository root:
-
-~~~bash
-go test ./internal/resources \
-  -run '^$' \
-  -bench '^BenchmarkParseResourceLimits$' \
-  -benchmem \
-  -count=5
-~~~
-
-The benchmark compares parsing memory and CPU limits together, a fractional CPU limit, and memory alone. The recorded run below used Go on macOS arm64 with an Apple M2. Parsing both memory and CPU values took about 400 ns/op and 256 B/op (14 allocations); memory-only parsing took about 81 ns/op with no allocations in that run. Results depend on the machine and Go version. This measures configuration parsing only; it does not measure container startup or whether Linux cgroups enforce the limits.
+On macOS arm64 with an Apple M2, parsing memory and CPU limits took about 400 ns/op; parsing memory alone took about 81 ns/op. These results measure configuration parsing, not container performance or Linux cgroup enforcement.
 
 ![Terminal output from the resource limit parser benchmark on macOS arm64](assets/benchmark-parse-resource-limits.png)
 
@@ -159,17 +132,6 @@ The benchmark compares parsing memory and CPU limits together, a fractional CPU 
 | `brain rm NAME` | Remove a stopped workload and its logs |
 | `brain images pull IMAGE` | Resolve and cache an OCI image and unpack its rootfs |
 | `brain images list` | List locally cached image references |
-
-## <samp>› build path</samp>
-
-~~~text
-YAML + CLI + local API + process lifecycle + logs      ✓ current
-OCI image pull + digest verification + root filesystem → implemented; Linux acceptance pending
-OCI bundle + image + rootfs + mounts                  → proof of concept; Linux acceptance pending
-Container logs / exit codes                              → implemented; Linux acceptance pending
-CPU / memory / loopback TCP publishing                 → implemented; Linux acceptance pending
-Security review, integration acceptance and packaging  → in progress
-~~~
 
 Container execution, namespaces, cgroups, and networking require Linux verification. Brain is a learning project and not a production container engine or Docker replacement.
 
