@@ -2,6 +2,7 @@ package oci
 
 import (
 	"brain/internal/engine"
+	"brain/internal/netnsproxy"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -135,6 +136,10 @@ func (r *Runtime) Delete(ctx context.Context, id string, force bool) error {
 	}
 	args = append(args, id)
 	return r.run(ctx, args...)
+}
+
+func (r *Runtime) PublishPorts(ctx context.Context, pid int, ports []engine.PortMapping) (io.Closer, error) {
+	return netnsproxy.Publish(ctx, pid, ports)
 }
 
 func (r *Runtime) run(ctx context.Context, args ...string) error {

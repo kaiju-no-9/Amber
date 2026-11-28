@@ -24,4 +24,5 @@ type ContainerRuntime interface {
 	State(ctx context.Context, id string) (RuntimeState, error)
 	Kill(ctx context.Context, id, signal string) error
 	Delete(ctx context.Context, id string, force bool) error
+	PublishPorts(ctx context.Context, pid int, ports []PortMapping) (io.Closer, error)
 }

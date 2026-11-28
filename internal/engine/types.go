@@ -23,11 +23,18 @@ type Spec struct {
 	ReadOnlyRootFS bool
 	Mounts         []Mount
 	Resources      ResourceLimits
+	Ports          []PortMapping
 }
 
 type ResourceLimits struct {
 	Memory string
 	CPUs   string
+}
+
+type PortMapping struct {
+	Host      int
+	Container int
+	Protocol  string
 }
 
 type Mount struct {

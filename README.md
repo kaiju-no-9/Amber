@@ -66,6 +66,8 @@ go build -o brain ./cmd/brain
 go build -o braind ./cmd/braind
 ~~~
 
+`make build` writes both binaries to `bin/`. `make release VERSION=v0.1.0` cross-builds Linux amd64/arm64 and macOS arm64 binaries into `dist/`; `make package VERSION=v0.1.0` also creates tarballs and SHA-256 checksums. Check the embedded version with `brain version` or `braind -version`.
+
 Start the daemon from the repository root in one terminal:
 
 ~~~bash
@@ -121,6 +123,10 @@ Container workloads may set `readOnlyRootFS: true` and declare bind mounts under
 
 See [examples/container-mount.yml](examples/container-mount.yml) for the configuration shape.
 
+Container workloads may request one TCP port mapping. Brain binds the host side to loopback (`127.0.0.1`) and forwards it to the container's loopback interface. Linux `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` are required; this does not provide outbound networking or rootless support. CPU and memory limits can be set with `resources.cpus` (fractional CPU cores) and `resources.memory` (bytes or `Ki`/`Mi`/`Gi`/`Ti`). See [examples/container-port.yml](examples/container-port.yml). Review [docs/security-model.md](docs/security-model.md) before using the OCI proof of concept.
+
+Linux acceptance steps are listed in [docs/linux-acceptance.md](docs/linux-acceptance.md). They have not been run from this macOS development environment.
+
 ## <samp>› commands</samp>
 
 | Command | Action |
@@ -145,8 +151,8 @@ YAML + CLI + local API + process lifecycle + logs      ✓ current
 OCI image pull + digest verification + root filesystem → implemented; Linux acceptance pending
 OCI bundle + image + rootfs + mounts                  → proof of concept; Linux acceptance pending
 Container logs / exit codes                              → implemented; Linux acceptance pending
-Resources / networking / security hardening               → planned
-Security review, packaging and release hardening      → planned
+CPU / memory / loopback TCP publishing                 → implemented; Linux acceptance pending
+Security review, integration acceptance and packaging  → in progress
 ~~~
 
 Container execution, namespaces, cgroups, and networking require Linux verification. Brain is a learning project and not a production container engine or Docker replacement.

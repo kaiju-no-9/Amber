@@ -44,11 +44,18 @@ type Spec struct {
 	ReadOnlyRootFS bool              `yaml:"readOnlyRootFS"`
 	Mounts         []Mount           `yaml:"mounts"`
 	Resources      ResourceLimits    `yaml:"resources"`
+	Ports          []PortMapping     `yaml:"ports"`
 }
 
 type ResourceLimits struct {
 	Memory string `yaml:"memory"`
 	CPUs   string `yaml:"cpus"`
+}
+
+type PortMapping struct {
+	Host      int    `yaml:"host"`
+	Container int    `yaml:"container"`
+	Protocol  string `yaml:"protocol,omitempty"`
 }
 
 type Mount struct {
@@ -153,10 +160,24 @@ func (w Workload) Validate() error {
 	}
 	switch w.Spec.Runtime {
 	case "process":
-		if w.Spec.RootFS != "" || w.Spec.Image != "" || w.Spec.ReadOnlyRootFS || len(w.Spec.Mounts) > 0 || w.Spec.Resources.Memory != "" || w.Spec.Resources.CPUs != "" {
+		if w.Spec.RootFS != "" || w.Spec.Image != "" || w.Spec.ReadOnlyRootFS || len(w.Spec.Mounts) > 0 || w.Spec.Resources.Memory != "" || w.Spec.Resources.CPUs != "" || len(w.Spec.Ports) > 0 {
 			problems = append(problems, "container options are only valid when spec.runtime is container")
 		}
 	case "container":
+		if len(w.Spec.Ports) > 1 {
+			problems = append(problems, "spec.ports supports one TCP mapping per workload")
+		}
+		for i, port := range w.Spec.Ports {
+			if port.Host < 1024 || port.Host > 65535 {
+				problems = append(problems, fmt.Sprintf("spec.ports[%d].host must be between 1024 and 65535", i))
+			}
+			if port.Container < 1 || port.Container > 65535 {
+				problems = append(problems, fmt.Sprintf("spec.ports[%d].container must be between 1 and 65535", i))
+			}
+			if port.Protocol != "" && port.Protocol != "tcp" {
+				problems = append(problems, fmt.Sprintf("spec.ports[%d].protocol only supports tcp", i))
+			}
+		}
 		if (w.Spec.RootFS == "") == (w.Spec.Image == "") {
 			problems = append(problems, "set exactly one of spec.rootfs or spec.image when spec.runtime is container")
 		}

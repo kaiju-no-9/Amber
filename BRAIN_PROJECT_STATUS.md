@@ -93,18 +93,17 @@ This milestone is **implemented but not accepted**. No Linux integration checks 
 
 ## Remaining milestones
 
-Milestone 8 is partially implemented. Milestone 9 and optional 10 are not implemented yet:
+Milestone 8 is implemented but not accepted. Milestone 9 is in progress; optional 10 is not implemented:
 
-1. Linux CPU/memory controls are wired from YAML through the daemon into OCI cgroup settings. Container YAML accepts `resources.memory` (positive bytes, B, Ki, Mi, Gi, or Ti) and `resources.cpus` (positive decimal, in CPU cores). Process workloads reject these options. The daemon and config loader both validate values. Linux enforcement still needs acceptance on a Linux host with delegated CPU and memory controllers. Port publishing and other networking configuration remain unimplemented; containers currently receive an isolated network namespace without an interface setup.
-2. Security review, Linux integration coverage, packaging and release hardening. Milestone 7 still needs Linux acceptance checks.
+1. CPU and memory controls map to OCI cgroup fields. A workload can publish one TCP port from a loopback-only host listener to the container loopback interface. The daemon reserves the host port, enters the container network namespace, and brings up its loopback device. This needs `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` and has no rootless, bridge, outbound, DNS, UDP, or wildcard-listener support. Resource enforcement, port conflicts, and listener cleanup still need Linux acceptance.
+2. Initial security model and Linux acceptance checklist are documented. The daemon now limits and strictly decodes create requests, and the engine revalidates names, environment values, ports, mounts, and resource settings. OCI capabilities are restricted to `CAP_NET_BIND_SERVICE` with `noNewPrivileges`; Makefile build/release/package targets and version commands are implemented. User namespace isolation, seccomp/LSM policy, and Linux adversarial/integration coverage remain incomplete.
 3. Optional experimental custom runtime using Linux namespaces and cgroups.
 
 OCI execution, namespaces, cgroups, and networking require a Linux development environment. This checkout is being developed on macOS (`darwin/arm64`), so those behaviors need verification inside a Linux VM or host. The process backend must continue to reject container-only settings rather than silently treating them as process settings.
 
 ## Local changes
 
-Milestone 8 CPU and memory limit wiring is implemented locally and has not been committed or pushed. Port publishing remains unimplemented.
-- `resources.memory` accepts positive byte values with optional `B`, `Ki`, `Mi`, `Gi`, or `Ti` suffixes.
-- `resources.cpus` accepts a positive decimal core count and maps it to a 100 ms OCI CFS quota.
-- The config loader and daemon API both validate values; process workloads reject container resource settings.
-- OCI cgroup settings request CPU and memory limits. Enforcement depends on Linux cgroup availability and still needs Linux acceptance checks.
+Milestones 8–9 implementation work is in the working tree and has not been committed or pushed.
+- Published host ports bind to `127.0.0.1` only and forward TCP through the container network namespace.
+- See `docs/linux-acceptance.md`; this macOS checkout cannot verify namespace operations, cgroup enforcement, conflicts, or cleanup on Linux.
+- See `docs/security-model.md` for current trust boundaries and known limitations.

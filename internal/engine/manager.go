@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 
 	//"internal/runtime/exithook"
 	"brain/internal/resources"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +24,9 @@ import (
 )
 
 var ErrNameConflict = errors.New("a workload with this name already exists")
+
+var safeWorkloadName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var safeEnvironmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 type managedWorkload struct {
 	workload       Workload
@@ -37,6 +42,7 @@ type managedWorkload struct {
 	bundleDir      string
 	runtimeDeleted bool
 	needsReconcile bool
+	portForwarder  io.Closer
 }
 
 type Manager struct {
@@ -189,11 +195,21 @@ func (m *Manager) ConfigureContainerRuntime(runtime ContainerRuntime, bundleRoot
 }
 
 func (m *Manager) Start(spec Spec) (Workload, error) {
-	if spec.Name == "" {
-		return Workload{}, errors.New("workload name is required")
+	if !safeWorkloadName.MatchString(spec.Name) {
+		return Workload{}, errors.New("workload name must be 1-63 lowercase letters, digits, or internal hyphens")
 	}
 	if len(spec.Command) == 0 || spec.Command[0] == "" {
 		return Workload{}, errors.New("workload command is required")
+	}
+	for _, argument := range spec.Command {
+		if strings.ContainsRune(argument, '\x00') {
+			return Workload{}, errors.New("workload command arguments cannot contain NUL bytes")
+		}
+	}
+	for key, value := range spec.Env {
+		if !safeEnvironmentName.MatchString(key) || strings.ContainsRune(value, '\x00') {
+			return Workload{}, fmt.Errorf("invalid environment variable %q", key)
+		}
 	}
 	if spec.Runtime == "container" {
 		if _, err := resources.Parse(spec.Resources.Memory, spec.Resources.CPUs); err != nil {
@@ -209,6 +225,9 @@ func (m *Manager) Start(spec Spec) (Workload, error) {
 	}
 	if spec.ReadOnlyRootFS || len(spec.Mounts) > 0 || spec.Resources.Memory != "" || spec.Resources.CPUs != "" {
 		return Workload{}, errors.New("container options are only supported by the container runtime")
+	}
+	if len(spec.Ports) > 0 {
+		return Workload{}, errors.New("port publishing is only supported by the container runtime")
 	}
 
 	idBytes := make([]byte, 16)
@@ -372,6 +391,10 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 	m.mu.Unlock()
 
 	cleanup := func(created bool, cause error) (Workload, error) {
+		if entry != nil && entry.portForwarder != nil {
+			_ = entry.portForwarder.Close()
+			entry.portForwarder = nil
+		}
 		if created {
 			_ = runtime.Kill(context.Background(), id, "KILL")
 			_ = runtime.Delete(context.Background(), id, true)
@@ -397,6 +420,33 @@ func (m *Manager) startContainer(spec Spec) (Workload, error) {
 	command, err := runtime.Run(context.Background(), id, bundleDir, stdoutLog, stderrLog)
 	if err != nil {
 		return cleanup(true, fmt.Errorf("run OCI container: %w", err))
+	}
+	if len(spec.Ports) > 0 {
+		var state RuntimeState
+		ready := false
+		for attempts := 0; attempts < 40; attempts++ {
+			state, err = runtime.State(context.Background(), id)
+			if err == nil && state.PID > 0 && state.Status == "running" {
+				ready = true
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !ready {
+			if err == nil {
+				err = errors.New("runtime state did not report a running process")
+			}
+			return cleanup(true, fmt.Errorf("prepare published ports: container did not become ready: %w", err))
+		}
+		forwarder, err := runtime.PublishPorts(context.Background(), state.PID, spec.Ports)
+		if err != nil {
+			return cleanup(true, fmt.Errorf("publish container ports: %w", err))
+		}
+		m.mu.Lock()
+		if entry := m.byID[id]; entry != nil {
+			entry.portForwarder = forwarder
+		}
+		m.mu.Unlock()
 	}
 
 	m.mu.Lock()
@@ -429,6 +479,10 @@ func (m *Manager) waitContainer(id string, command *exec.Cmd, runtime ContainerR
 	}
 	if entry.stdoutLog != nil {
 		_ = entry.stdoutLog.Close()
+	}
+	if entry.portForwarder != nil {
+		_ = entry.portForwarder.Close()
+		entry.portForwarder = nil
 	}
 	if entry.stderrLog != nil {
 		_ = entry.stderrLog.Close()
@@ -477,6 +531,27 @@ func (m *Manager) waitContainer(id string, command *exec.Cmd, runtime ContainerR
 }
 
 func validateContainerSpec(spec *Spec) error {
+	if len(spec.Command) == 0 || spec.Command[0] == "" {
+		return errors.New("container command must contain a program")
+	}
+	if len(spec.Ports) > 1 {
+		return errors.New("one TCP port mapping per workload is supported")
+	}
+	for index := range spec.Ports {
+		port := &spec.Ports[index]
+		if port.Host < 1024 || port.Host > 65535 {
+			return fmt.Errorf("port mapping %d host port must be between 1024 and 65535", index)
+		}
+		if port.Container < 1 || port.Container > 65535 {
+			return fmt.Errorf("port mapping %d container port must be between 1 and 65535", index)
+		}
+		if port.Protocol == "" {
+			port.Protocol = "tcp"
+		}
+		if port.Protocol != "tcp" {
+			return fmt.Errorf("port mapping %d protocol %q is unsupported; use tcp", index, port.Protocol)
+		}
+	}
 	if spec.RootFS == "" {
 		return errors.New("container rootfs is required")
 	}

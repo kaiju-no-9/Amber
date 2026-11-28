@@ -5,6 +5,7 @@ import (
 	"brain/internal/client"
 	"brain/internal/config"
 	"brain/internal/images"
+	"brain/internal/version"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,10 @@ func main() {
 }
 
 func execute(args []string) error {
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Printf("brain %s\n", version.Version)
+		return nil
+	}
 	if len(args) > 0 && args[0] == "images" {
 		return imageCommand(args[1:])
 	}
@@ -105,7 +110,7 @@ func execute(args []string) error {
 	}
 
 	if len(args) != 2 {
-		return fmt.Errorf("usage: brain <health|ps|validate|run|stop|logs [-f]|get|inspect|rm|images> [NAME|FILE]")
+		return fmt.Errorf("usage: brain <version|health|ps|validate|run|stop|logs [-f]|get|inspect|rm|images> [NAME|FILE]")
 	}
 
 	command, path := args[0], args[1]
@@ -142,6 +147,7 @@ func execute(args []string) error {
 				ReadOnlyRootFS: workload.Spec.ReadOnlyRootFS,
 				Mounts:         apiMounts(workload.Spec.Mounts),
 				Resources:      api.ResourceLimits{Memory: workload.Spec.Resources.Memory, CPUs: workload.Spec.Resources.CPUs},
+				Ports:          apiPorts(workload.Spec.Ports),
 			},
 		)
 		if err != nil {
@@ -159,6 +165,18 @@ func apiMounts(mounts []config.Mount) []api.Mount {
 	result := make([]api.Mount, 0, len(mounts))
 	for _, mount := range mounts {
 		result = append(result, api.Mount{Source: mount.Source, Target: mount.Target, ReadOnly: mount.ReadOnly})
+	}
+	return result
+}
+
+func apiPorts(ports []config.PortMapping) []api.PortMapping {
+	result := make([]api.PortMapping, 0, len(ports))
+	for _, port := range ports {
+		protocol := port.Protocol
+		if protocol == "" {
+			protocol = "tcp"
+		}
+		result = append(result, api.PortMapping{Host: port.Host, Container: port.Container, Protocol: protocol})
 	}
 	return result
 }

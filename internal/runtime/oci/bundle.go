@@ -110,6 +110,7 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 		Version: specs.Version,
 		Process: &specs.Process{
 			User:            specs.User{UID: 0, GID: 0},
+			Capabilities:    &specs.LinuxCapabilities{Bounding: []string{"CAP_NET_BIND_SERVICE"}, Effective: []string{"CAP_NET_BIND_SERVICE"}, Permitted: []string{"CAP_NET_BIND_SERVICE"}},
 			Args:            append([]string(nil), command...),
 			Env:             envPairs,
 			Cwd:             workingDir,
@@ -133,6 +134,10 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 	if err != nil {
 		return fmt.Errorf("encode OCI config: %w", err)
 	}
+	data, err = setExplicitCapabilities(data)
+	if err != nil {
+		return fmt.Errorf("set OCI capability policy: %w", err)
+	}
 	data = append(data, '\n')
 
 	configPath := filepath.Join(bundlePath, "config.json")
@@ -140,6 +145,33 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 		return fmt.Errorf("write OCI config: %w", err)
 	}
 	return nil
+}
+
+func setExplicitCapabilities(data []byte) ([]byte, error) {
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(data, &config); err != nil {
+		return nil, err
+	}
+	var process map[string]json.RawMessage
+	if err := json.Unmarshal(config["process"], &process); err != nil {
+		return nil, err
+	}
+	capabilities, err := json.Marshal(map[string][]string{
+		"bounding":    {"CAP_NET_BIND_SERVICE"},
+		"effective":   {"CAP_NET_BIND_SERVICE"},
+		"inheritable": {},
+		"permitted":   {"CAP_NET_BIND_SERVICE"},
+		"ambient":     {},
+	})
+	if err != nil {
+		return nil, err
+	}
+	process["capabilities"] = capabilities
+	config["process"], err = json.Marshal(process)
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(config, "", "  ")
 }
 
 func copyRootFS(source, destination string) error {

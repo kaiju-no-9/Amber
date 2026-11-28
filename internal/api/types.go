@@ -16,11 +16,18 @@ type CreateWorkloadRequest struct {
 	ReadOnlyRootFS bool              `json:"readOnlyRootFS,omitempty"`
 	Mounts         []Mount           `json:"mounts,omitempty"`
 	Resources      ResourceLimits    `json:"resources,omitempty"`
+	Ports          []PortMapping     `json:"ports,omitempty"`
 }
 
 type ResourceLimits struct {
 	Memory string `json:"memory,omitempty"`
 	CPUs   string `json:"cpus,omitempty"`
+}
+
+type PortMapping struct {
+	Host      int    `json:"host"`
+	Container int    `json:"container"`
+	Protocol  string `json:"protocol,omitempty"`
 }
 
 type Mount struct {

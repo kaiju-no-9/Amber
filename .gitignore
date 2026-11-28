@@ -2,4 +2,8 @@
 /brain-next
 /braind
 /braind-next
+/bin/
+/dist/
 /.gocache
+/BRAIN_BUILD_TUTORIAL.md
+/BRAIN_IMPLEMENTATION_PLAN.md

@@ -4,11 +4,13 @@ import (
 	"brain/internal/api"
 	"brain/internal/engine"
 	"brain/internal/runtime/oci"
+	"brain/internal/version"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -37,8 +39,13 @@ func run() error {
 	socketPath := flag.String("socket", "./brain.sock", "Unix socket path")
 	runcPath := flag.String("runc", "", "Path to the runc executable (Linux only)")
 	runcRoot := flag.String("runc-root", "", "runc state directory on tmpfs (Linux only)")
+	showVersion := flag.Bool("version", false, "print version and exit")
 
 	flag.Parse()
+	if *showVersion {
+		fmt.Printf("braind %s\n", version.Version)
+		return nil
+	}
 
 	if err := os.MkdirAll(filepath.Dir(*socketPath), 0700); err != nil {
 		return fmt.Errorf("create socket directory: %w", err)
@@ -108,7 +115,17 @@ func run() error {
 		}
 
 		var req api.CreateWorkloadRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			http.Error(w, fmt.Sprintf("invalid request body: %s", err), http.StatusBadRequest)
+			return
+		}
+		var trailing any
+		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+			if err == nil {
+				err = errors.New("request body must contain exactly one JSON value")
+			}
 			http.Error(w, fmt.Sprintf("invalid request body: %s", err), http.StatusBadRequest)
 			return
 		}
@@ -123,6 +140,7 @@ func run() error {
 			ReadOnlyRootFS: req.ReadOnlyRootFS,
 			Mounts:         engineMounts(req.Mounts),
 			Resources:      engine.ResourceLimits{Memory: req.Resources.Memory, CPUs: req.Resources.CPUs},
+			Ports:          enginePorts(req.Ports),
 		})
 		if err != nil {
 			if errors.Is(err, engine.ErrNameConflict) {
@@ -201,7 +219,10 @@ func run() error {
 
 	server := &http.Server{
 		Handler:           mux,
+		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -241,6 +262,14 @@ func engineMounts(mounts []api.Mount) []engine.Mount {
 	result := make([]engine.Mount, 0, len(mounts))
 	for _, mount := range mounts {
 		result = append(result, engine.Mount{Source: mount.Source, Target: mount.Target, ReadOnly: mount.ReadOnly})
+	}
+	return result
+}
+
+func enginePorts(ports []api.PortMapping) []engine.PortMapping {
+	result := make([]engine.PortMapping, 0, len(ports))
+	for _, port := range ports {
+		result = append(result, engine.PortMapping{Host: port.Host, Container: port.Container, Protocol: port.Protocol})
 	}
 	return result
 }
