@@ -531,6 +531,9 @@ func (m *Manager) waitContainer(id string, command *exec.Cmd, runtime ContainerR
 }
 
 func validateContainerSpec(spec *Spec) error {
+	if os.Geteuid() != 0 && len(spec.Ports) > 0 {
+		return errors.New("port publishing is unavailable in rootless mode; it requires network namespace capabilities")
+	}
 	if len(spec.Command) == 0 || spec.Command[0] == "" {
 		return errors.New("container command must contain a program")
 	}

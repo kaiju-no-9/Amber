@@ -17,12 +17,12 @@ Brain is an educational workload manager. Treat all workloads, images, and bind-
 
 - Container execution requires Linux and `runc`. It has not completed Linux acceptance or security review.
 - OCI namespaces and cgroup limits are requests to the Linux runtime. Their enforcement depends on kernel support, `runc`, privileges, and delegated controllers.
-- The process currently runs as UID/GID 0 with no user namespace mapping. If the daemon is root, container UID 0 is host UID 0. Run only trusted container workloads; this is not a safe boundary for hostile code.
+- When the daemon is non-root, Brain requests a user namespace mapping container UID/GID 0 to the daemon user's host UID/GID. When the daemon is root, container UID 0 is host UID 0. Rootless support depends on the host allowing unprivileged user namespaces and has not completed Linux acceptance. Run only trusted container workloads; this is not a security boundary for hostile code.
 - The OCI process capability set is explicitly limited to `CAP_NET_BIND_SERVICE`, with `noNewPrivileges` enabled. There is no seccomp profile or LSM policy, and workloads needing other capabilities may fail.
 - Root filesystem copying does not preserve file ownership, extended attributes, or hardlinks, and rejects special files. Bind mount sources are host paths the daemon can access; writable mounts are possible unless `readOnly: true` is set.
 - Image digest checks verify downloaded layer bytes, but do not establish that an image publisher is trustworthy.
 - `resources.memory` and `resources.cpus` are sent to `runc`; missing controllers or permissions should cause container startup to fail. Verify this behavior on the target Linux host.
-- A `ports` mapping binds TCP only to `127.0.0.1` on the host. The current implementation enters the container network namespace and enables its loopback device; it requires `CAP_SYS_ADMIN` to enter the namespace and `CAP_NET_ADMIN` to enable loopback. It does not configure a bridge, outbound access, DNS, or external interface. Rootless support is not implemented.
+- A `ports` mapping binds TCP only to `127.0.0.1` on the host. The implementation enters the container network namespace and enables its loopback device; it requires `CAP_SYS_ADMIN` to enter the namespace and `CAP_NET_ADMIN` to enable loopback. Port publishing is rejected when the daemon is rootless. It does not configure a bridge, outbound access, DNS, or external interface.
 
 ## Data and cleanup
 

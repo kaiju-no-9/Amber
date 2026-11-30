@@ -106,6 +106,18 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 		period := resources.CPUPeriod
 		linuxResources.CPU = &specs.LinuxCPU{Quota: &limits.CPUQuota, Period: &period}
 	}
+	linuxSpec := &specs.Linux{Resources: linuxResources, Namespaces: []specs.LinuxNamespace{
+		{Type: specs.PIDNamespace},
+		{Type: specs.NetworkNamespace},
+		{Type: specs.MountNamespace},
+		{Type: specs.IPCNamespace},
+		{Type: specs.UTSNamespace},
+	}}
+	if os.Geteuid() != 0 {
+		linuxSpec.Namespaces = append([]specs.LinuxNamespace{{Type: specs.UserNamespace}}, linuxSpec.Namespaces...)
+		linuxSpec.UIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: uint32(os.Getuid()), Size: 1}}
+		linuxSpec.GIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: uint32(os.Getgid()), Size: 1}}
+	}
 	config := specs.Spec{
 		Version: specs.Version,
 		Process: &specs.Process{
@@ -121,13 +133,7 @@ func WriteBundle(bundleDir, rootfsDir, workingDir string, command []string, env 
 			Readonly: readOnlyRootFS,
 		},
 		Mounts: ociMounts,
-		Linux: &specs.Linux{Resources: linuxResources, Namespaces: []specs.LinuxNamespace{
-			{Type: specs.PIDNamespace},
-			{Type: specs.NetworkNamespace},
-			{Type: specs.MountNamespace},
-			{Type: specs.IPCNamespace},
-			{Type: specs.UTSNamespace},
-		}},
+		Linux:  linuxSpec,
 	}
 
 	data, err := json.MarshalIndent(config, "", "  ")
